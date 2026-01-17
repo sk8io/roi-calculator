@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SK8 Integration ROI Calculator</title>
+  <link rel="icon" type="image/png" href="https://cdn.prod.website-files.com/68d25c5bb3b4529543618f11/68d269c7bb61d920c3a1564e_Group-1.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #F4F4F4;
+      color: #1a1a1a;
+      line-height: 1.5;
+    }
+
+    /* CSS Variables */
+    :root {
+      --sk8-lime: #EEFF8F;
+      --sk8-lime-hover: #E0F070;
+      --sk8-black: #1A1A1A;
+      --sk8-charcoal: #2D2D2D;
+      --sk8-gray: #A5A5A5;
+      --sk8-light-gray: #E5E5E5;
+      --sk8-off-white: #F4F4F4;
+      --sk8-white: #FFFFFF;
+      --sk8-success: #10B981;
+      --sk8-warning: #F59E0B;
+      --sk8-error: #EF4444;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo } = React;
+
+    // ============================================================================
+    // Calculation Engine (simplified for demo)
+    // ============================================================================
+
+    const BENCHMARKS = {
+      loadedMultiplier: 1.3,
+      hoursPerYear: 1920,
+      percentTimeOnIntegrations: 50,
+      weeksPerIntegration: 6,
+      ticketsPerMonth: 2,
+      hoursPerTicket: 1,
+      devHoursPerTicket: 1.5,
+      devReduction: 60,
+      maintReduction: 45,
+      infraReduction: 75,
+      ttmImprovement: 40,
+    };
+
+    const formatCurrency = (value) =>
+      new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(value);
+
+    const formatPercent = (value) => `${value.toFixed(1)}%`;
+
+    function calculateROI(inputs) {
+      const { development, maintenance, infra, sk8 } = inputs;
+      const loadedSalary = development.avgSalary * BENCHMARKS.loadedMultiplier;
+      const weeklyRate = loadedSalary / 52;
+      const hourlyRate = loadedSalary / BENCHMARKS.hoursPerYear;
+
+      // Development costs
+      const devCostYear1 = development.expectedNextYear * development.weeksPerIntegration * weeklyRate;
+      const devCost3Year = development.future3Year * development.weeksPerIntegration * weeklyRate;
+
+      // Maintenance costs
+      const integrationCount = development.existing + development.expectedNextYear;
+      const monthlyTickets = integrationCount * maintenance.ticketsPerMonth;
+      const monthlyHours = monthlyTickets * (maintenance.hoursPerTicket + maintenance.devHoursPerTicket);
+      const maintCostYear1 = monthlyHours * 12 * hourlyRate;
+      const maintCost3Year = maintCostYear1 * 3 * 1.5; // Scales with more integrations
+
+      // Infrastructure costs (one-time)
+      let infraWeeks = 0;
+      Object.values(infra).forEach(cap => {
+        if (cap.status !== 'yes') infraWeeks += cap.weeks;
+      });
+      const infraCost = infraWeeks * weeklyRate;
+
+      // In-house totals
+      const inHouseYear1 = { development: devCostYear1, maintenance: maintCostYear1, infra: infraCost, total: devCostYear1 + maintCostYear1 + infraCost };
+      const inHouse3Year = { development: devCost3Year, maintenance: maintCost3Year, infra: infraCost, total: devCost3Year + maintCost3Year + infraCost };
+
+      // With SK8
+      const sk8CostYear1 = sk8.annualCost || 0;
+      const withSK8Year1 = {
+        development: devCostYear1 * (1 - sk8.devReduction / 100),
+        maintenance: maintCostYear1 * (1 - sk8.maintReduction / 100),
+        infra: infraCost * (1 - sk8.infraReduction / 100),
+        sk8: sk8CostYear1,
+        total: 0
+      };
+      withSK8Year1.total = withSK8Year1.development + withSK8Year1.maintenance + withSK8Year1.infra + withSK8Year1.sk8;
+
+      const withSK83Year = {
+        development: devCost3Year * (1 - sk8.devReduction / 100),
+        maintenance: maintCost3Year * (1 - sk8.maintReduction / 100),
+        infra: infraCost * (1 - sk8.infraReduction / 100),
+        sk8: sk8CostYear1 * 3,
+        total: 0
+      };
+      withSK83Year.total = withSK83Year.development + withSK83Year.maintenance + withSK83Year.infra + withSK83Year.sk8;
+
+      // Savings & ROI
+      const savings3Year = inHouse3Year.total - withSK83Year.total;
+      const roiPercent = sk8CostYear1 > 0 ? ((savings3Year - sk8CostYear1 * 3) / (sk8CostYear1 * 3)) * 100 : 0;
+      const paybackMonths = sk8CostYear1 > 0 ? (sk8CostYear1 / ((inHouseYear1.total - withSK8Year1.total) / 12)) : 0;
+      const costPerIntegration = development.weeksPerIntegration * weeklyRate;
+
+      return {
+        inHouseYear1, inHouse3Year, withSK8Year1, withSK83Year,
+        savings3Year, roiPercent, paybackMonths, costPerIntegration,
+        isComplete: sk8.annualCost !== null && sk8.annualCost > 0
+      };
+    }
+
+    // ============================================================================
+    // Components
+    // ============================================================================
+
+    function Tooltip({ text, children }) {
+      const [show, setShow] = useState(false);
+      return (
+        <span style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+              onMouseEnter={() => setShow(true)} onMouseLeave={() => setShow(false)}>
+          {children}
+          <span style={{
+            display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+            width: '16px', height: '16px', borderRadius: '50%',
+            background: '#e5e5e5', color: '#A5A5A5', fontSize: '11px', fontWeight: 600, cursor: 'help'
+          }}>?</span>
+          {show && (
+            <div style={{
+              position: 'absolute', bottom: '100%', left: '50%', transform: 'translateX(-50%)',
+              marginBottom: '8px', padding: '10px', background: '#2d2d2d', color: 'white',
+              borderRadius: '6px', fontSize: '12px', width: '200px', zIndex: 1000, textAlign: 'left'
+            }}>{text}</div>
+          )}
+        </span>
+      );
+    }
+
+    function InputField({ label, value, onChange, tooltip, suffix, prefix, benchmark, onUseBenchmark }) {
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '6px', minHeight: '40px' }}>
+            <Tooltip text={tooltip}>
+              <label style={{ fontSize: '14px', fontWeight: 500, color: '#4a4a4a' }}>{label}</label>
+            </Tooltip>
+            {benchmark !== undefined && onUseBenchmark && (
+              <button onClick={onUseBenchmark} style={{
+                fontSize: '11px', color: '#A5A5A5', background: 'none', border: 'none', cursor: 'pointer', textDecoration: 'underline', flexShrink: 0, marginLeft: '8px'
+              }}>Use benchmark</button>
+            )}
+          </div>
+          <div style={{ position: 'relative', marginTop: 'auto' }}>
+            {prefix && <span style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#A5A5A5' }}>{prefix}</span>}
+            <input
+              type="text"
+              value={value}
+              onChange={(e) => {
+                const num = parseFloat(e.target.value.replace(/[^0-9.-]/g, ''));
+                onChange(isNaN(num) ? 0 : num);
+              }}
+              style={{
+                width: '100%', padding: '10px 12px', paddingLeft: prefix ? '28px' : '12px', paddingRight: suffix ? '50px' : '12px',
+                fontSize: '15px', border: '1px solid #e5e5e5', borderRadius: '8px', outline: 'none'
+              }}
+            />
+            {suffix && <span style={{ position: 'absolute', right: '12px', top: '50%', transform: 'translateY(-50%)', color: '#A5A5A5', fontSize: '14px' }}>{suffix}</span>}
+          </div>
+        </div>
+      );
+    }
+
+    function CapabilityRow({ label, status, weeks, onStatusChange, onWeeksChange, benchmark }) {
+      return (
+        <div style={{ padding: '16px', background: '#F4F4F4', borderRadius: '10px', marginBottom: '12px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+            <span style={{ fontSize: '14px', fontWeight: 500 }}>{label}</span>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              {['yes', 'partial', 'no'].map(s => (
+                <button key={s} onClick={() => onStatusChange(s)} style={{
+                  padding: '6px 12px', borderRadius: '6px', border: 'none', cursor: 'pointer', fontSize: '13px', fontWeight: 500,
+                  background: status === s ? (s === 'yes' ? '#10B981' : s === 'partial' ? '#F59E0B' : '#EF4444') : 'white',
+                  color: status === s ? 'white' : '#A5A5A5'
+                }}>{s.charAt(0).toUpperCase() + s.slice(1)}</button>
+              ))}
+            </div>
+          </div>
+          {status !== 'yes' && (
+            <div style={{ marginTop: '12px' }}>
+              <InputField label="Effort (dev-weeks)" value={weeks} onChange={onWeeksChange} tooltip="Developer weeks to build this capability"
+                          suffix="weeks" benchmark={benchmark} onUseBenchmark={() => onWeeksChange(benchmark)} />
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    function MetricCard({ label, value, highlight, subtext }) {
+      return (
+        <div style={{
+          padding: '20px', background: highlight ? '#EEFF8F' : 'white', borderRadius: '12px',
+          boxShadow: '0 2px 8px rgba(0,0,0,0.06)'
+        }}>
+          <div style={{ fontSize: '13px', color: highlight ? '#2d2d2d' : '#A5A5A5', marginBottom: '6px' }}>{label}</div>
+          <div style={{ fontSize: '28px', fontWeight: 700, color: '#1a1a1a' }}>{value}</div>
+          {subtext && <div style={{ fontSize: '12px', color: '#9b9b9b', marginTop: '4px' }}>{subtext}</div>}
+        </div>
+      );
+    }
+
+    // Email Modal Component
+    function EmailModal({ isOpen, onClose, results, inputs }) {
+      const [formData, setFormData] = useState({ email: '', name: '', company: '' });
+      const [status, setStatus] = useState('idle'); // idle, sending, success, error
+      const [errorMessage, setErrorMessage] = useState('');
+
+      if (!isOpen) return null;
+
+      const handleSubmit = async (e) => {
+        e.preventDefault();
+        setStatus('sending');
+        setErrorMessage('');
+
+        // Prepare the results data for email
+        const emailData = {
+          ...formData,
+          results: {
+            savings3Year: formatCurrency(results.savings3Year),
+            roiPercent: results.isComplete ? formatPercent(results.roiPercent) : 'N/A',
+            paybackMonths: results.isComplete ? `${Math.ceil(results.paybackMonths)} months` : 'N/A',
+            costPerIntegration: formatCurrency(results.costPerIntegration),
+            inHouseYear1Total: formatCurrency(results.inHouseYear1.total),
+            withSK8Year1Total: formatCurrency(results.withSK8Year1.total),
+            inHouse3YearTotal: formatCurrency(results.inHouse3Year.total),
+            withSK83YearTotal: formatCurrency(results.withSK83Year.total),
+          },
+          inputs: {
+            developers: inputs.development.numDevelopers,
+            avgSalary: formatCurrency(inputs.development.avgSalary),
+            existingIntegrations: inputs.development.existing,
+            plannedIntegrations: inputs.development.expectedNextYear,
+            weeksPerIntegration: inputs.development.weeksPerIntegration,
+            sk8AnnualCost: inputs.sk8.annualCost ? formatCurrency(inputs.sk8.annualCost) : 'Not specified',
+          },
+          timestamp: new Date().toISOString(),
+        };
+
+        try {
+          // Option 1: Formspree (replace YOUR_FORM_ID with actual form ID)
+          // const response = await fetch('https://formspree.io/f/YOUR_FORM_ID', {
+
+          // Option 2: Netlify Forms (add data-netlify="true" to form)
+          // Option 3: Custom API endpoint
+          // const response = await fetch('/api/send-roi-results', {
+
+          // For demo purposes, we'll simulate a successful submission
+          // In production, uncomment one of the options above
+
+          // Simulated API call (replace with real endpoint)
+          await new Promise(resolve => setTimeout(resolve, 1500));
+
+          // For Formspree integration (uncomment and add your form ID):
+          /*
+          const response = await fetch('https://formspree.io/f/YOUR_FORM_ID', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email: formData.email,
+              name: formData.name,
+              company: formData.company,
+              _subject: `SK8 ROI Calculator Results for ${formData.company || formData.name || formData.email}`,
+              message: `
+ROI CALCULATION RESULTS
+=======================
+
+Contact Information:
+- Email: ${formData.email}
+- Name: ${formData.name || 'Not provided'}
+- Company: ${formData.company || 'Not provided'}
+
+Key Metrics:
+- 3-Year Savings: ${emailData.results.savings3Year}
+- ROI: ${emailData.results.roiPercent}
+- Payback Period: ${emailData.results.paybackMonths}
+- Cost per Integration (In-house): ${emailData.results.costPerIntegration}
+
+TCO Comparison:
+- Year 1 In-House: ${emailData.results.inHouseYear1Total}
+- Year 1 with SK8: ${emailData.results.withSK8Year1Total}
+- 3-Year In-House: ${emailData.results.inHouse3YearTotal}
+- 3-Year with SK8: ${emailData.results.withSK83YearTotal}
+
+Input Parameters:
+- Number of Developers: ${emailData.inputs.developers}
+- Average Salary: ${emailData.inputs.avgSalary}
+- Existing Integrations: ${emailData.inputs.existingIntegrations}
+- Planned Integrations (Next Year): ${emailData.inputs.plannedIntegrations}
+- Weeks per Integration: ${emailData.inputs.weeksPerIntegration}
+- SK8 Annual Cost: ${emailData.inputs.sk8AnnualCost}
+
+---
+Sent from SK8 ROI Calculator
+https://sk8.ai
+              `
+            })
+          });
+
+          if (!response.ok) throw new Error('Failed to send email');
+          */
+
+          setStatus('success');
+
+          // Auto-close after success
+          setTimeout(() => {
+            onClose();
+            setStatus('idle');
+            setFormData({ email: '', name: '', company: '' });
+          }, 3000);
+
+        } catch (error) {
+          setStatus('error');
+          setErrorMessage('Failed to send results. Please try again or contact us directly.');
+        }
+      };
+
+      const handleClose = () => {
+        if (status !== 'sending') {
+          onClose();
+          setStatus('idle');
+          setFormData({ email: '', name: '', company: '' });
+          setErrorMessage('');
+        }
+      };
+
+      return (
+        <div style={{
+          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+          background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'center', justifyContent: 'center',
+          zIndex: 10000, padding: '20px'
+        }} onClick={handleClose}>
+          <div style={{
+            background: 'white', borderRadius: '16px', maxWidth: '480px', width: '100%',
+            boxShadow: '0 20px 40px rgba(0,0,0,0.15)', overflow: 'hidden'
+          }} onClick={e => e.stopPropagation()}>
+
+            {/* Header */}
+            <div style={{
+              background: '#EEFF8F', padding: '20px 24px',
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center'
+            }}>
+              <div>
+                <h3 style={{ fontSize: '18px', fontWeight: 600, margin: 0 }}>Email Your Results</h3>
+                <p style={{ fontSize: '13px', color: '#4a4a4a', margin: '4px 0 0 0' }}>
+                  Get a detailed ROI report sent to your inbox
+                </p>
+              </div>
+              <button onClick={handleClose} style={{
+                background: 'none', border: 'none', cursor: 'pointer', fontSize: '24px',
+                color: '#4a4a4a', lineHeight: 1, padding: '4px'
+              }}>×</button>
+            </div>
+
+            {/* Content */}
+            <div style={{ padding: '24px' }}>
+              {status === 'success' ? (
+                <div style={{ textAlign: 'center', padding: '20px 0' }}>
+                  <div style={{
+                    width: '64px', height: '64px', borderRadius: '50%', background: '#D1FAE5',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    margin: '0 auto 16px auto', fontSize: '32px'
+                  }}>✓</div>
+                  <h4 style={{ fontSize: '18px', fontWeight: 600, marginBottom: '8px' }}>Results Sent!</h4>
+                  <p style={{ fontSize: '14px', color: '#A5A5A5' }}>
+                    Check your inbox for your detailed ROI report.
+                  </p>
+                </div>
+              ) : (
+                <form onSubmit={handleSubmit}>
+                  {/* Quick Results Preview */}
+                  <div style={{
+                    background: '#F4F4F4', borderRadius: '10px', padding: '16px', marginBottom: '20px'
+                  }}>
+                    <div style={{ fontSize: '12px', color: '#A5A5A5', marginBottom: '8px' }}>Your Results Summary</div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
+                      <div>
+                        <div style={{ fontSize: '11px', color: '#A5A5A5' }}>3-Year Savings</div>
+                        <div style={{ fontSize: '16px', fontWeight: 700, color: '#10B981' }}>
+                          {formatCurrency(results.savings3Year)}
+                        </div>
+                      </div>
+                      <div>
+                        <div style={{ fontSize: '11px', color: '#A5A5A5' }}>ROI</div>
+                        <div style={{ fontSize: '16px', fontWeight: 700 }}>
+                          {results.isComplete ? formatPercent(results.roiPercent) : '—'}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Form Fields */}
+                  <div style={{ marginBottom: '16px' }}>
+                    <label style={{ display: 'block', fontSize: '14px', fontWeight: 500, marginBottom: '6px' }}>
+                      Email <span style={{ color: '#EF4444' }}>*</span>
+                    </label>
+                    <input
+                      type="email"
+                      required
+                      value={formData.email}
+                      onChange={e => setFormData(prev => ({ ...prev, email: e.target.value }))}
+                      placeholder="you@company.com"
+                      style={{
+                        width: '100%', padding: '12px', fontSize: '15px',
+                        border: '1px solid #e5e5e5', borderRadius: '8px', outline: 'none'
+                      }}
+                    />
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '20px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '14px', fontWeight: 500, marginBottom: '6px' }}>
+                        Name
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.name}
+                        onChange={e => setFormData(prev => ({ ...prev, name: e.target.value }))}
+                        placeholder="Your name"
+                        style={{
+                          width: '100%', padding: '12px', fontSize: '15px',
+                          border: '1px solid #e5e5e5', borderRadius: '8px', outline: 'none'
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '14px', fontWeight: 500, marginBottom: '6px' }}>
+                        Company
+                      </label>
+                      <input
+                        type="text"
+                        value={formData.company}
+                        onChange={e => setFormData(prev => ({ ...prev, company: e.target.value }))}
+                        placeholder="Company name"
+                        style={{
+                          width: '100%', padding: '12px', fontSize: '15px',
+                          border: '1px solid #e5e5e5', borderRadius: '8px', outline: 'none'
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Error Message */}
+                  {status === 'error' && (
+                    <div style={{
+                      background: '#FEE2E2', border: '1px solid #EF4444', borderRadius: '8px',
+                      padding: '12px', marginBottom: '16px', fontSize: '13px', color: '#B91C1C'
+                    }}>
+                      {errorMessage}
+                    </div>
+                  )}
+
+                  {/* Submit Button */}
+                  <button
+                    type="submit"
+                    disabled={status === 'sending'}
+                    style={{
+                      width: '100%', padding: '14px', fontSize: '15px', fontWeight: 600,
+                      background: status === 'sending' ? '#A5A5A5' : '#1a1a1a',
+                      color: 'white', border: 'none', borderRadius: '8px', cursor: status === 'sending' ? 'wait' : 'pointer',
+                      transition: 'background 0.2s ease'
+                    }}
+                  >
+                    {status === 'sending' ? 'Sending...' : 'Send My Results'}
+                  </button>
+
+                  <p style={{
+                    fontSize: '12px', color: '#A5A5A5', textAlign: 'center', marginTop: '12px'
+                  }}>
+                    By submitting, you agree to receive your ROI results and occasional updates from SK8.
+                  </p>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function SimpleBarChart({ data, title }) {
+      const maxValue = Math.max(...data.flatMap(d => [d.inHouse, d.withSK8]));
+      return (
+        <div style={{ marginBottom: '24px' }}>
+          <h4 style={{ marginBottom: '16px', fontSize: '15px', fontWeight: 600 }}>{title}</h4>
+          {data.map((item, i) => (
+            <div key={i} style={{ marginBottom: '16px' }}>
+              <div style={{ fontSize: '13px', color: '#A5A5A5', marginBottom: '8px' }}>{item.label}</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                <div style={{ height: '24px', width: `${(item.inHouse / maxValue) * 100}%`, background: '#A5A5A5', borderRadius: '4px', minWidth: '2px' }} />
+                <span style={{ fontSize: '12px', color: '#A5A5A5' }}>{formatCurrency(item.inHouse)}</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <div style={{ height: '24px', width: `${(item.withSK8 / maxValue) * 100}%`, background: '#EEFF8F', borderRadius: '4px', minWidth: '2px' }} />
+                <span style={{ fontSize: '12px', color: '#1a1a1a', fontWeight: 600 }}>{formatCurrency(item.withSK8)}</span>
+              </div>
+            </div>
+          ))}
+          <div style={{ display: 'flex', gap: '20px', marginTop: '12px', fontSize: '12px' }}>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><span style={{ width: '12px', height: '12px', background: '#A5A5A5', borderRadius: '2px' }} /> In-House</span>
+            <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><span style={{ width: '12px', height: '12px', background: '#EEFF8F', borderRadius: '2px' }} /> With SK8</span>
+          </div>
+        </div>
+      );
+    }
+
+    // ============================================================================
+    // Main Calculator
+    // ============================================================================
+
+    function ROICalculator() {
+      const [activeTab, setActiveTab] = useState('development');
+      const [showEmailModal, setShowEmailModal] = useState(false);
+
+      const [development, setDevelopment] = useState({
+        numDevelopers: 3,
+        avgSalary: 150000,
+        percentTime: 50,
+        weeksPerIntegration: 6,
+        existing: 5,
+        expectedNextYear: 10,
+        future3Year: 30
+      });
+
+      const [maintenance, setMaintenance] = useState({
+        ticketsPerMonth: 2,
+        hoursPerTicket: 1,
+        devHoursPerTicket: 1.5
+      });
+
+      const [infra, setInfra] = useState({
+        monitoring: { status: 'partial', weeks: 3 },
+        observability: { status: 'no', weeks: 6 },
+        vaultAuth: { status: 'no', weeks: 4 },
+        reusableUI: { status: 'partial', weeks: 4 },
+        versioning: { status: 'no', weeks: 3 }
+      });
+
+      const [sk8, setSk8] = useState({
+        annualCost: null,
+        devReduction: 60,
+        maintReduction: 45,
+        infraReduction: 75
+      });
+
+      const results = useMemo(() => calculateROI({ development, maintenance, infra, sk8 }), [development, maintenance, infra, sk8]);
+
+      const tabs = [
+        { id: 'development', label: 'Development' },
+        { id: 'maintenance', label: 'Maintenance' },
+        { id: 'infra', label: 'Infrastructure' },
+        { id: 'sk8', label: 'SK8 Scenario' },
+        { id: 'results', label: 'Results' }
+      ];
+
+      const updateDev = (key, value) => setDevelopment(prev => ({ ...prev, [key]: value }));
+      const updateMaint = (key, value) => setMaintenance(prev => ({ ...prev, [key]: value }));
+      const updateInfra = (key, field, value) => setInfra(prev => ({ ...prev, [key]: { ...prev[key], [field]: value } }));
+      const updateSk8 = (key, value) => setSk8(prev => ({ ...prev, [key]: value }));
+
+      const chartData = [
+        { label: 'Year 1', inHouse: results.inHouseYear1.total, withSK8: results.withSK8Year1.total },
+        { label: '3-Year Total', inHouse: results.inHouse3Year.total, withSK8: results.withSK83Year.total }
+      ];
+
+      return (
+        <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '20px' }}>
+          {/* Header */}
+          <div style={{ background: '#EEFF8F', padding: '20px 32px', borderRadius: '12px', marginBottom: '24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+              {/* SK8 Logo - loaded from CDN */}
+              <img
+                src="https://cdn.prod.website-files.com/68d25c5bb3b4529543618f11/68d2697a34435903fe5f079c_logo.svg"
+                alt="SK8"
+                style={{ height: '32px', width: 'auto' }}
+              />
+              <span style={{ fontSize: '13px', color: '#363636', borderLeft: '1px solid #363636', paddingLeft: '12px' }}>Integration ROI Calculator</span>
+            </div>
+            <a href="https://sk8.ai" target="_blank" style={{ color: '#1a1a1a', fontWeight: 500, textDecoration: 'none', fontSize: '14px' }}>sk8.ai →</a>
+          </div>
+
+          {/* Title */}
+          <div style={{ textAlign: 'center', marginBottom: '32px' }}>
+            <h2 style={{ fontSize: '28px', fontWeight: 700, marginBottom: '8px' }}>Calculate Your Integration ROI</h2>
+            <p style={{ fontSize: '16px', color: '#A5A5A5', maxWidth: '600px', margin: '0 auto' }}>
+              Estimate the cost of building integrations in-house versus using SK8's autonomous, multi-tenant data infrastructure.
+            </p>
+          </div>
+
+          {/* Tabs */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '24px', borderBottom: '1px solid #e5e5e5', paddingBottom: '16px' }}>
+            {tabs.map(tab => (
+              <button key={tab.id} onClick={() => setActiveTab(tab.id)} style={{
+                padding: '10px 20px', borderRadius: '8px', border: 'none', cursor: 'pointer',
+                fontSize: '14px', fontWeight: activeTab === tab.id ? 600 : 500,
+                background: activeTab === tab.id ? '#EEFF8F' : 'transparent',
+                color: activeTab === tab.id ? '#1a1a1a' : '#A5A5A5'
+              }}>{tab.label}</button>
+            ))}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: activeTab === 'results' ? '1fr' : '1fr 380px', gap: '24px' }}>
+            {/* Main Content */}
+            <div style={{ background: 'white', padding: '28px', borderRadius: '16px', boxShadow: '0 2px 8px rgba(0,0,0,0.06)' }}>
+
+              {activeTab === 'development' && (
+                <>
+                  <h3 style={{ fontSize: '18px', fontWeight: 600, marginBottom: '8px' }}>Development Costs</h3>
+                  <p style={{ fontSize: '14px', color: '#A5A5A5', marginBottom: '24px' }}>Estimate the cost of building and deploying integrations internally.</p>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', alignItems: 'stretch' }}>
+                    <InputField label="Number of developers" value={development.numDevelopers} onChange={v => updateDev('numDevelopers', v)} tooltip="How many developers work on integrations?" />
+                    <InputField label="Average salary" value={development.avgSalary} onChange={v => updateDev('avgSalary', v)} tooltip="Average annual salary per developer" prefix="$" />
+                    <InputField label="Time on integrations" value={development.percentTime} onChange={v => updateDev('percentTime', v)} tooltip="% of developer time spent on integrations" suffix="%" benchmark={50} onUseBenchmark={() => updateDev('percentTime', 50)} />
+                    <InputField label="Weeks per integration" value={development.weeksPerIntegration} onChange={v => updateDev('weeksPerIntegration', v)} tooltip="Average time to build one integration" suffix="weeks" benchmark={6} onUseBenchmark={() => updateDev('weeksPerIntegration', 6)} />
+                  </div>
+
+                  <div style={{ marginTop: '24px', padding: '20px', background: '#F4F4F4', borderRadius: '12px' }}>
+                    <h4 style={{ fontSize: '15px', fontWeight: 600, marginBottom: '16px' }}>Integration Count</h4>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '16px', alignItems: 'stretch' }}>
+                      <InputField label="Existing integrations" value={development.existing} onChange={v => updateDev('existing', v)} tooltip="Number of integrations built to date" />
+                      <InputField label="Expected next year" value={development.expectedNextYear} onChange={v => updateDev('expectedNextYear', v)} tooltip="New integrations planned for next 12 months" />
+                      <InputField label="3-year total new" value={development.future3Year} onChange={v => updateDev('future3Year', v)} tooltip="Total new integrations over 3 years" />
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {activeTab === 'maintenance' && (
+                <>
+                  <h3 style={{ fontSize: '18px', fontWeight: 600, marginBottom: '8px' }}>Maintenance Costs</h3>
+                  <p style={{ fontSize: '14px', color: '#A5A5A5', marginBottom: '24px' }}>Estimate ongoing support and maintenance effort.</p>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', alignItems: 'stretch' }}>
+                    <InputField label="Tickets/month (per integration)" value={maintenance.ticketsPerMonth} onChange={v => updateMaint('ticketsPerMonth', v)} tooltip="Support tickets per integration per month" benchmark={2} onUseBenchmark={() => updateMaint('ticketsPerMonth', 2)} />
+                    <InputField label="Hours per ticket (support)" value={maintenance.hoursPerTicket} onChange={v => updateMaint('hoursPerTicket', v)} tooltip="Time to investigate and resolve" suffix="hrs" benchmark={1} onUseBenchmark={() => updateMaint('hoursPerTicket', 1)} />
+                    <InputField label="Dev hours per ticket" value={maintenance.devHoursPerTicket} onChange={v => updateMaint('devHoursPerTicket', v)} tooltip="Developer time for fixes" suffix="hrs" benchmark={1.5} onUseBenchmark={() => updateMaint('devHoursPerTicket', 1.5)} />
+                  </div>
+                </>
+              )}
+
+              {activeTab === 'infra' && (
+                <>
+                  <h3 style={{ fontSize: '18px', fontWeight: 600, marginBottom: '8px' }}>Infrastructure Capability Gaps</h3>
+                  <p style={{ fontSize: '14px', color: '#A5A5A5', marginBottom: '24px' }}>Assess what platform capabilities you need to build.</p>
+
+                  <CapabilityRow label="Monitoring in place?" status={infra.monitoring.status} weeks={infra.monitoring.weeks}
+                    onStatusChange={s => updateInfra('monitoring', 'status', s)} onWeeksChange={w => updateInfra('monitoring', 'weeks', w)} benchmark={3} />
+                  <CapabilityRow label="Observability & stats?" status={infra.observability.status} weeks={infra.observability.weeks}
+                    onStatusChange={s => updateInfra('observability', 'status', s)} onWeeksChange={w => updateInfra('observability', 'weeks', w)} benchmark={6} />
+                  <CapabilityRow label="Reusable user vaults & auth?" status={infra.vaultAuth.status} weeks={infra.vaultAuth.weeks}
+                    onStatusChange={s => updateInfra('vaultAuth', 'status', s)} onWeeksChange={w => updateInfra('vaultAuth', 'weeks', w)} benchmark={4} />
+                  <CapabilityRow label="Reusable UI components?" status={infra.reusableUI.status} weeks={infra.reusableUI.weeks}
+                    onStatusChange={s => updateInfra('reusableUI', 'status', s)} onWeeksChange={w => updateInfra('reusableUI', 'weeks', w)} benchmark={4} />
+                  <CapabilityRow label="Versioning in place?" status={infra.versioning.status} weeks={infra.versioning.weeks}
+                    onStatusChange={s => updateInfra('versioning', 'status', s)} onWeeksChange={w => updateInfra('versioning', 'weeks', w)} benchmark={3} />
+                </>
+              )}
+
+              {activeTab === 'sk8' && (
+                <>
+                  <h3 style={{ fontSize: '18px', fontWeight: 600, marginBottom: '8px' }}>SK8 Scenario</h3>
+                  <p style={{ fontSize: '14px', color: '#A5A5A5', marginBottom: '24px' }}>Configure SK8 pricing and expected efficiency gains.</p>
+
+                  <div style={{ padding: '20px', background: '#F5FFCC', borderRadius: '12px', marginBottom: '24px', border: '1px solid #EEFF8F' }}>
+                    <InputField label="SK8 Annual Contract Cost" value={sk8.annualCost || ''} onChange={v => updateSk8('annualCost', v || null)} tooltip="Your estimated annual cost for SK8. Leave blank if unknown." prefix="$" />
+                    {!sk8.annualCost && <p style={{ fontSize: '13px', color: '#A5A5A5' }}>💡 Contact SK8 for pricing to complete your ROI calculation.</p>}
+                  </div>
+
+                  <h4 style={{ fontSize: '15px', fontWeight: 600, marginBottom: '16px' }}>Expected Efficiency Gains</h4>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', alignItems: 'stretch' }}>
+                    <InputField label="Development time reduction" value={sk8.devReduction} onChange={v => updateSk8('devReduction', v)} tooltip="How much faster with SK8" suffix="%" benchmark={60} onUseBenchmark={() => updateSk8('devReduction', 60)} />
+                    <InputField label="Maintenance effort reduction" value={sk8.maintReduction} onChange={v => updateSk8('maintReduction', v)} tooltip="Reduction in maintenance" suffix="%" benchmark={45} onUseBenchmark={() => updateSk8('maintReduction', 45)} />
+                    <InputField label="Infrastructure effort reduction" value={sk8.infraReduction} onChange={v => updateSk8('infraReduction', v)} tooltip="How much infra SK8 provides" suffix="%" benchmark={75} onUseBenchmark={() => updateSk8('infraReduction', 75)} />
+                  </div>
+                </>
+              )}
+
+              {activeTab === 'results' && (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
+                    <h3 style={{ fontSize: '18px', fontWeight: 600, margin: 0 }}>ROI Results</h3>
+                    <button
+                      onClick={() => setShowEmailModal(true)}
+                      style={{
+                        display: 'flex', alignItems: 'center', gap: '8px',
+                        padding: '10px 20px', fontSize: '14px', fontWeight: 600,
+                        background: '#1a1a1a', color: 'white',
+                        border: 'none', borderRadius: '8px', cursor: 'pointer',
+                        transition: 'background 0.2s ease'
+                      }}
+                      onMouseOver={e => e.currentTarget.style.background = '#2d2d2d'}
+                      onMouseOut={e => e.currentTarget.style.background = '#1a1a1a'}
+                    >
+                      <span style={{ fontSize: '16px' }}>✉</span>
+                      Email Results
+                    </button>
+                  </div>
+
+                  {!results.isComplete && (
+                    <div style={{ padding: '16px', background: '#FEF3C7', borderRadius: '10px', marginBottom: '24px', border: '1px solid #F59E0B' }}>
+                      <p style={{ margin: 0, fontSize: '14px' }}>⚠️ <strong>ROI incomplete:</strong> Enter SK8 annual contract cost to see full ROI calculation.</p>
+                    </div>
+                  )}
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '16px', marginBottom: '32px' }}>
+                    <MetricCard label="3-Year Savings" value={formatCurrency(results.savings3Year)} highlight={true} />
+                    <MetricCard label="ROI" value={results.isComplete ? formatPercent(results.roiPercent) : '—'} highlight={results.isComplete && results.roiPercent > 100} />
+                    <MetricCard label="Payback Period" value={results.isComplete ? `${Math.ceil(results.paybackMonths)} mo` : '—'} />
+                    <MetricCard label="Cost/Integration" value={formatCurrency(results.costPerIntegration)} subtext="In-house build cost" />
+                  </div>
+
+                  <SimpleBarChart data={chartData} title="TCO Comparison" />
+
+                  {/* Cost Table */}
+                  <h4 style={{ fontSize: '15px', fontWeight: 600, marginBottom: '12px' }}>Cost Breakdown</h4>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
+                    <thead>
+                      <tr style={{ background: '#F4F4F4' }}>
+                        <th style={{ padding: '12px', textAlign: 'left' }}>Category</th>
+                        <th style={{ padding: '12px', textAlign: 'right' }}>In-House (Y1)</th>
+                        <th style={{ padding: '12px', textAlign: 'right' }}>With SK8 (Y1)</th>
+                        <th style={{ padding: '12px', textAlign: 'right' }}>In-House (3Y)</th>
+                        <th style={{ padding: '12px', textAlign: 'right' }}>With SK8 (3Y)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr style={{ borderBottom: '1px solid #e5e5e5' }}>
+                        <td style={{ padding: '12px' }}>Development</td>
+                        <td style={{ padding: '12px', textAlign: 'right' }}>{formatCurrency(results.inHouseYear1.development)}</td>
+                        <td style={{ padding: '12px', textAlign: 'right', color: '#10B981' }}>{formatCurrency(results.withSK8Year1.development)}</td>
+                        <td style={{ padding: '12px', textAlign: 'right' }}>{formatCurrency(results.inHouse3Year.development)}</td>
+                        <td style={{ padding: '12px', textAlign: 'right', color: '#10B981' }}>{formatCurrency(results.withSK83Year.development)}</td>
+                      </tr>
+                      <tr style={{ borderBottom: '1px solid #e5e5e5' }}>
+                        <td style={{ padding: '12px' }}>Maintenance</td>
+                        <td style={{ padding: '12px', textAlign: 'right' }}>{formatCurrency(results.inHouseYear1.maintenance)}</td>
+                        <td style={{ padding: '12px', textAlign: 'right', color: '#10B981' }}>{formatCurrency(results.withSK8Year1.maintenance)}</td>
+                        <td style={{ padding: '12px', textAlign: 'right' }}>{formatCurrency(results.inHouse3Year.maintenance)}</td>
+                        <td style={{ padding: '12px', textAlign: 'right', color: '#10B981' }}>{formatCurrency(results.withSK83Year.maintenance)}</td>
+                      </tr>
+                      <tr style={{ borderBottom: '1px solid #e5e5e5' }}>
+                        <td style={{ padding: '12px' }}>Infrastructure</td>
+                        <td style={{ padding: '12px', textAlign: 'right' }}>{formatCurrency(results.inHouseYear1.infra)}</td>
+                        <td style={{ padding: '12px', textAlign: 'right', color: '#10B981' }}>{formatCurrency(results.withSK8Year1.infra)}</td>
+                        <td style={{ padding: '12px', textAlign: 'right' }}>{formatCurrency(results.inHouse3Year.infra)}</td>
+                        <td style={{ padding: '12px', textAlign: 'right', color: '#10B981' }}>{formatCurrency(results.withSK83Year.infra)}</td>
+                      </tr>
+                      <tr style={{ borderBottom: '1px solid #e5e5e5' }}>
+                        <td style={{ padding: '12px' }}>SK8 Cost</td>
+                        <td style={{ padding: '12px', textAlign: 'right' }}>—</td>
+                        <td style={{ padding: '12px', textAlign: 'right' }}>{formatCurrency(results.withSK8Year1.sk8)}</td>
+                        <td style={{ padding: '12px', textAlign: 'right' }}>—</td>
+                        <td style={{ padding: '12px', textAlign: 'right' }}>{formatCurrency(results.withSK83Year.sk8)}</td>
+                      </tr>
+                      <tr style={{ background: '#EEFF8F', fontWeight: 700 }}>
+                        <td style={{ padding: '12px' }}>Total TCO</td>
+                        <td style={{ padding: '12px', textAlign: 'right' }}>{formatCurrency(results.inHouseYear1.total)}</td>
+                        <td style={{ padding: '12px', textAlign: 'right' }}>{formatCurrency(results.withSK8Year1.total)}</td>
+                        <td style={{ padding: '12px', textAlign: 'right' }}>{formatCurrency(results.inHouse3Year.total)}</td>
+                        <td style={{ padding: '12px', textAlign: 'right' }}>{formatCurrency(results.withSK83Year.total)}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </>
+              )}
+            </div>
+
+            {/* Sidebar Summary */}
+            {activeTab !== 'results' && (
+              <div style={{ background: '#F4F4F4', padding: '24px', borderRadius: '16px', height: 'fit-content' }}>
+                <h3 style={{ fontSize: '15px', fontWeight: 600, marginBottom: '16px' }}>Quick Summary</h3>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '24px' }}>
+                  <div>
+                    <div style={{ fontSize: '12px', color: '#A5A5A5' }}>3-Year Savings</div>
+                    <div style={{ fontSize: '20px', fontWeight: 700, color: '#10B981' }}>{formatCurrency(results.savings3Year)}</div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: '12px', color: '#A5A5A5' }}>ROI</div>
+                    <div style={{ fontSize: '20px', fontWeight: 700 }}>{results.isComplete ? formatPercent(results.roiPercent) : '—'}</div>
+                  </div>
+                </div>
+                <SimpleBarChart data={chartData} title="TCO Comparison" />
+              </div>
+            )}
+          </div>
+
+          {/* Footer */}
+          <div style={{ marginTop: '48px', paddingTop: '24px', borderTop: '1px solid #e5e5e5', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '10px', color: '#A5A5A5', fontSize: '14px' }}>
+            <span>Built by</span>
+            <img
+              src="https://cdn.prod.website-files.com/68d25c5bb3b4529543618f11/68d2697a34435903fe5f079c_logo.svg"
+              alt="SK8"
+              style={{ height: '18px', width: 'auto' }}
+            />
+            <span>— Autonomous data infrastructure for SaaS</span>
+          </div>
+
+          {/* Email Modal */}
+          <EmailModal
+            isOpen={showEmailModal}
+            onClose={() => setShowEmailModal(false)}
+            results={results}
+            inputs={{ development, maintenance, infra, sk8 }}
+          />
+        </div>
+      );
+    }
+
+    // Render the app
+    ReactDOM.createRoot(document.getElementById('root')).render(<ROICalculator />);
+  </script>
+</body>
+</html>

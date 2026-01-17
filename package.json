@@ -1,0 +1,12 @@
+{
+  "name": "sk8-roi-calculator",
+  "version": "1.0.0",
+  "description": "SK8 Integration ROI Calculator - Calculate cost savings of using SK8 vs building integrations in-house",
+  "scripts": {
+    "start": "npx serve public -l 3000",
+    "dev": "npx serve public -l 3000"
+  },
+  "author": "SK8 <hello@sk8.ai>",
+  "license": "MIT",
+  "homepage": "https://roi-calculator.sk8.ai"
+}
